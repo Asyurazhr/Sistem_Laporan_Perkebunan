@@ -1,5 +1,5 @@
 import { Link, useRouterState } from '@tanstack/react-router';
-import { CalendarDays, LayoutDashboard, Users, Sprout, Package, MapPin, PanelLeftClose, PanelLeft } from 'lucide-react';
+import { CalendarDays, LayoutDashboard, MapPin, Users, Sprout, Package, PanelLeftClose, PanelLeft } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { tanggalPanjang } from '@/lib/store';
 import { SidebarUser, LogoutButton } from '@/components/logout-button';
@@ -76,24 +76,20 @@ export function Shell({ title, heading, subtitle, action, children }: { title: s
             </div>
 
             {/* HP: deskripsi & tanggal di dalam kotak (judul sudah ada di header) */}
-            <div className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2 sm:hidden">
-              <span className="h-7 w-1 shrink-0 rounded-full bg-primary" />
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 sm:hidden">
+              <span className="h-6 w-0.5 shrink-0 rounded-full bg-primary" />
               <div className="min-w-0">
-                <p className="text-[11px] leading-snug font-medium text-foreground">{subtitle}</p>
+                <p className="line-clamp-2 text-[10px] leading-snug font-medium text-foreground">{subtitle}</p>
                 {today && (
-                  <p className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
-                    <CalendarDays className="h-3 w-3 shrink-0" />
+                  <p className="mt-0.5 flex items-center gap-1 text-[9px] text-muted-foreground">
+                    <CalendarDays className="h-2.5 w-2.5 shrink-0" />
                     {today}
                   </p>
                 )}
               </div>
             </div>
             {/* Di HP tombol aksi (mis. "Tambah Panen") hanya berupa tombol bulat "+" di kanan */}
-            {action && (
-              <div className="shrink-0 max-sm:[&>button]:h-8 max-sm:[&>button]:w-8 max-sm:[&>button]:justify-center max-sm:[&>button]:gap-0 max-sm:[&>button]:rounded-full max-sm:[&>button]:p-0 max-sm:[&>button]:text-[0px] max-sm:[&>button]:shadow-sm max-sm:[&_svg]:h-4 max-sm:[&_svg]:w-4">
-                {action}
-              </div>
-            )}
+            {action && <div className="shrink-0 max-sm:[&>button]:h-8 max-sm:[&>button]:w-8 max-sm:[&>button]:justify-center max-sm:[&>button]:gap-0 max-sm:[&>button]:rounded-full max-sm:[&>button]:p-0 max-sm:[&>button]:text-[0px] max-sm:[&>button]:shadow-sm max-sm:[&_svg]:h-4 max-sm:[&_svg]:w-4">{action}</div>}
           </div>
           {children}
         </main>
@@ -128,7 +124,7 @@ export function StatCard({ label, value, icon: Icon }: { label: string; value: s
       </span>
       <div className="min-w-0">
         <p className="text-[10px] leading-tight text-muted-foreground sm:truncate sm:text-xs">{label}</p>
-        <p className="mt-0.5 text-[11px] leading-tight font-semibold break-words text-foreground sm:truncate sm:text-xl sm:font-bold">{value}</p>
+        <p className="mt-0.5 truncate text-[11px] leading-tight font-semibold tracking-tight whitespace-nowrap text-foreground sm:text-xl sm:font-bold sm:tracking-normal">{value}</p>
       </div>
     </div>
   );

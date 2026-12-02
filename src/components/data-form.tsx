@@ -438,19 +438,22 @@ const CSS_KALENDER = `
 
 /** Baris filter: dropdown kategori + dropdown rentang waktu (+ kalender untuk Custom) */
 export function FilterBar({
-  pilihan,
-  kategori,
-  onKategori,
+  pilihan = [],
+  kategori = "Semua",
+  onKategori = () => {},
   waktu,
   onWaktu,
   labelKategori = "Komoditas",
+  tampilKategori = true,
 }: {
-  pilihan: string[];
-  kategori: string;
-  onKategori: (v: string) => void;
+  pilihan?: string[];
+  kategori?: string;
+  onKategori?: (v: string) => void;
   waktu: FilterWaktu;
   onWaktu: (v: FilterWaktu) => void;
   labelKategori?: string;
+  /** false = hanya tampilkan filter rentang waktu (kategori diatur sendiri oleh halaman) */
+  tampilKategori?: boolean;
 }) {
   const [kalenderTerbuka, setKalenderTerbuka] = useState(false);
   const isCustom = waktu.rentang === "custom";
@@ -479,14 +482,16 @@ export function FilterBar({
   return (
     <div className="my-3 space-y-2 sm:my-6">
       <div className="flex gap-2">
-        <DropdownFilter icon={Filter} label={labelKategori} value={kategori} onChange={onKategori}>
-          <option value="Semua">Semua {labelKategori.toLowerCase()}</option>
-          {pilihan.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
-        </DropdownFilter>
+        {tampilKategori && (
+          <DropdownFilter icon={Filter} label={labelKategori} value={kategori} onChange={onKategori}>
+            <option value="Semua">Semua {labelKategori.toLowerCase()}</option>
+            {pilihan.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </DropdownFilter>
+        )}
 
         <DropdownFilter
           icon={CalendarRange}

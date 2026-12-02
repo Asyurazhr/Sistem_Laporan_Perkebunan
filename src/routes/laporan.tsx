@@ -31,13 +31,37 @@ export const Route = createFileRoute('/laporan')({
   component: LaporanPage,
 });
 
-const KATEGORI = ['Cengkeh', 'Kopi', 'Kakao', 'Pascapanen'];
+// Kategori dua tingkat: kegiatan -> komoditas
+const KEGIATAN = ['Panen', 'Pascapanen'];
+const KOMODITAS = ['Cengkeh', 'Kopi', 'Kakao'];
+
+
+/**
+ * Kategori disimpan di satu kolom database dengan format "Panen - Cengkeh".
+ * Data lama juga dibaca: "Cengkeh" -> Panen - Cengkeh, "Pascapanen" -> Pascapanen (tanpa komoditas).
+ */
+function bacaKategori(kategori?: string): { kegiatan: string; komoditas: string } {
+  const k = (kategori ?? '').trim();
+  if (!k) return { kegiatan: 'Panen', komoditas: 'Cengkeh' };
+  if (k.includes(' - ')) {
+    const [kegiatan = '', komoditas = ''] = k.split(' - ');
+    return { kegiatan, komoditas };
+  }
+  if (KOMODITAS.includes(k)) return { kegiatan: 'Panen', komoditas: k };
+  return { kegiatan: k, komoditas: '' };
+}
+
+const gabungKategori = (kegiatan: string, komoditas: string) => (komoditas ? `${kegiatan} - ${komoditas}` : kegiatan);
+
+// Format kg, mis. 12 -> "12 kg", 12.5 -> "12,5 kg"
+const kg = (n: number) => `${new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(n)} kg`;
+
 const LABEL: Record<string, string> = {
   kategori: 'Kategori',
   tanggal: 'Tanggal',
   nama: 'Nama Karyawan',
-  jumlahHasil: 'Jumlah Hasil Kerja',
-  upah: 'Upah per Satuan',
+  jumlahHasil: 'Jumlah Panen (kg)',
+  upah: 'Upah/kg',
 };
 
 type ErrorLaporan = Partial<Record<'nama' | 'jumlahHasil' | 'upah' | 'keterangan', string>>;
@@ -58,11 +82,11 @@ function validasiLaporan(namaMentah: string, jumlahHasil: string, upah: string):
   else if (/([A-Za-z])\1\1/i.test(nama)) err.nama = 'Nama tidak boleh berisi huruf berulang seperti "aaa".';
   else if (nama.length > 50) err.nama = 'Nama maksimal 50 karakter.';
 
-  // Jumlah hasil kerja (kg): boleh desimal, harus > 0
+  // Jumlah panen (kg): boleh desimal, harus > 0
   const hasil = Number(jumlahHasil);
-  if (jumlahHasil.trim() === '') err.jumlahHasil = 'Jumlah hasil kerja wajib diisi.';
-  else if (!Number.isFinite(hasil)) err.jumlahHasil = 'Jumlah hasil kerja harus berupa angka.';
-  else if (hasil <= 0) err.jumlahHasil = 'Jumlah hasil kerja harus lebih dari 0.';
+  if (jumlahHasil.trim() === '') err.jumlahHasil = 'Jumlah panen wajib diisi.';
+  else if (!Number.isFinite(hasil)) err.jumlahHasil = 'Jumlah panen harus berupa angka.';
+  else if (hasil <= 0) err.jumlahHasil = 'Jumlah panen harus lebih dari 0 kg.';
 
   // Upah (Rp): bilangan bulat, harus > 0
   const nilaiUpah = Number(upah);
@@ -76,7 +100,9 @@ function validasiLaporan(namaMentah: string, jumlahHasil: string, upah: string):
 
 function LaporanPage() {
   const { items, add, update, remove } = useCollection<Laporan>('laporan');
-  const [filter, setFilter] = useState('Semua');
+  // Filter dua tingkat: kegiatan (Panen/Pascapanen) lalu komoditas (Semua/Cengkeh/Kopi/Kakao)
+  const [kegiatanAktif, setKegiatanAktif] = useState('Panen');
+  const [komoditasAktif, setKomoditasAktif] = useState('Semua');
   const [waktu, setWaktu] = useState<FilterWaktu>(FILTER_WAKTU_AWAL);
   const [editing, setEditing] = useState<Laporan | null>(null);
   const [open, setOpen] = useState(false);
@@ -84,7 +110,11 @@ function LaporanPage() {
   const [errors, setErrors] = useState<ErrorLaporan>({});
 
   // Saring berdasarkan kategori, lalu rentang waktu (hasil diurutkan dari tanggal terbaru)
-  const rows = saringWaktu(filter === 'Semua' ? items : items.filter((i) => (i.kategori ?? 'Cengkeh') === filter), waktu);
+  const cocokFilter = (i: Laporan) => {
+    const { kegiatan, komoditas } = bacaKategori(i.kategori);
+    return kegiatan === kegiatanAktif && (komoditasAktif === 'Semua' || komoditas === komoditasAktif);
+  };
+  const rows = saringWaktu(items.filter(cocokFilter), waktu);
 
   // Statistik mengikuti data yang sedang ditampilkan (sesuai filter)
   const totalGaji = rows.reduce((s, i) => s + i.jumlahHasil * i.upah, 0);
@@ -119,7 +149,7 @@ function LaporanPage() {
     if (Object.keys(err).length > 0) return;
 
     const data = {
-      kategori: String(f.get('kategori')),
+      kategori: gabungKategori(String(f.get('kegiatan')), String(f.get('komoditas'))),
       tanggal: String(f.get('tanggal')),
       nama: rapikanNama(String(f.get('nama'))),
       jumlahHasil: Number(f.get('jumlahHasil')),
@@ -128,7 +158,9 @@ function LaporanPage() {
 
     let success = false;
     if (editing) {
-      const prev = { ...editing, kategori: editing.kategori ?? 'Cengkeh' };
+      // Format kategori lama disamakan dulu supaya tidak tercatat sebagai perubahan
+      const lama = bacaKategori(editing.kategori);
+      const prev = { ...editing, kategori: gabungKategori(lama.kegiatan, lama.komoditas) };
       const perubahan = (Object.keys(LABEL) as (keyof typeof data)[])
         .filter((k) => String(prev[k]) !== String(data[k]))
         .map((k) => ({ field: LABEL[k] ?? k, sebelum: String(prev[k]), sesudah: String(data[k]) }));
@@ -161,20 +193,59 @@ function LaporanPage() {
       <div className="grid grid-cols-3 gap-1.5 sm:gap-4">
         <StatCard label="Total Laporan" value={String(rows.length)} icon={ClipboardList} />
         <StatCard label="Total Gaji" value={rupiah(totalGaji)} icon={Coins} />
-        <StatCard label="Rata-rata Hasil Kerja" value={String(rata)} icon={BarChart3} />
+        <StatCard label="Rata-rata Panen" value={kg(rata)} icon={BarChart3} />
       </div>
 
-      <FilterBar pilihan={KATEGORI} kategori={filter} onKategori={setFilter} waktu={waktu} onWaktu={setWaktu} labelKategori="Kategori" />
+      {/* Tingkat 1: Panen / Pascapanen */}
+      <div className="mt-2.5 flex gap-1.5 sm:mt-6 sm:gap-2">
+        {KEGIATAN.map((k) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => {
+              setKegiatanAktif(k);
+              setKomoditasAktif('Semua');
+            }}
+            className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors sm:px-5 sm:py-1.5 sm:text-sm ${
+              kegiatanAktif === k ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card text-foreground hover:bg-secondary'
+            }`}
+          >
+            {k}
+          </button>
+        ))}
+      </div>
 
-      <Table head={['Kategori', 'Tanggal', 'Nama Karyawan', 'Jumlah Hasil Kerja', 'Upah per Satuan', 'Total Gaji', 'Aksi', 'Keterangan']}>
-        {rows.map((r) => (
+      {/* Tingkat 2: komoditas di dalam kegiatan yang dipilih */}
+      <div className="mt-1.5 flex flex-wrap gap-1 border-l-2 border-primary/30 pl-2 sm:mt-2 sm:gap-2 sm:pl-3">
+        {['Semua', ...KOMODITAS].map((m) => (
+          <button
+            key={m}
+            type="button"
+            onClick={() => setKomoditasAktif(m)}
+            className={`rounded-full border px-2.5 py-0.5 text-[10px] font-medium transition-colors sm:px-4 sm:py-1.5 sm:text-xs ${
+              komoditasAktif === m ? 'border-primary bg-accent text-accent-foreground' : 'border-border bg-card text-foreground hover:bg-secondary'
+            }`}
+          >
+            {m}
+          </button>
+        ))}
+      </div>
+
+      <FilterBar tampilKategori={false} waktu={waktu} onWaktu={setWaktu} />
+
+      <Table head={['Kategori', 'Tanggal', 'Nama Karyawan', 'Jumlah Panen', 'Upah/kg', 'Total Gaji', 'Aksi', 'Keterangan']}>
+        {rows.map((r) => {
+          const kat = bacaKategori(r.kategori);
+          return (
           <tr key={r.id} className="border-b border-border last:border-0">
             <td className="px-5 py-3.5">
-              <Badge tone="blue">{r.kategori ?? 'Cengkeh'}</Badge>
+              {/* Kegiatan (Panen/Pascapanen) dengan sub komoditas di bawahnya */}
+              <Badge tone={kat.kegiatan === 'Panen' ? 'green' : 'blue'}>{kat.kegiatan}</Badge>
+              <p className="mt-0.5 text-[10px] font-normal text-muted-foreground sm:mt-1 sm:text-xs">{kat.komoditas || "—"}</p>
             </td>
             <td className="px-5 py-3.5 text-muted-foreground">{r.tanggal}</td>
             <td className="px-5 py-3.5 font-medium text-foreground">{r.nama}</td>
-            <td className="px-5 py-3.5 text-muted-foreground">{r.jumlahHasil}</td>
+            <td className="px-5 py-3.5 text-muted-foreground">{kg(r.jumlahHasil)}</td>
             <td className="px-5 py-3.5 text-muted-foreground">{rupiah(r.upah)}</td>
             <td className="px-5 py-3.5 font-semibold text-foreground">{rupiah(r.jumlahHasil * r.upah)}</td>
             <td className="px-5 py-3.5">
@@ -184,7 +255,8 @@ function LaporanPage() {
               <EditedLink riwayat={r.riwayat} onClick={() => setRiwayat(r)} />
             </td>
           </tr>
-        ))}
+          );
+        })}
         {rows.length === 0 && (
           <tr>
             <td colSpan={8} className="px-5 py-10 text-center text-sm text-muted-foreground">
@@ -195,8 +267,15 @@ function LaporanPage() {
       </Table>
 
       <Modal open={open} title={editing ? 'Edit Laporan' : 'Tambah Laporan'} onClose={tutupModal} onSubmit={submit}>
-        <Field label="Kategori" name="kategori" options={KATEGORI} defaultValue={editing?.kategori} />
-        <Field label="Tanggal" name="tanggal" type="date" defaultValue={editing?.tanggal} />
+        {/* Saat menambah, kegiatan & komoditas mengikuti tab yang sedang dipilih */}
+        <Field label="Kegiatan" name="kegiatan" options={KEGIATAN} defaultValue={editing ? bacaKategori(editing.kategori).kegiatan : kegiatanAktif} />
+        <Field
+          label="Komoditas"
+          name="komoditas"
+          options={KOMODITAS}
+          defaultValue={editing ? bacaKategori(editing.kategori).komoditas || undefined : komoditasAktif !== 'Semua' ? komoditasAktif : undefined}
+        />
+        <Field label="Tanggal" name="tanggal" type="date" defaultValue={editing?.tanggal} full />
         <Field
           label="Nama Karyawan"
           name="nama"
@@ -208,7 +287,7 @@ function LaporanPage() {
           onChange={hapusError('nama')}
         />
         <Field
-          label="Jumlah Hasil Kerja (kg)"
+          label="Jumlah Panen (kg)"
           name="jumlahHasil"
           type="number"
           required={false}
@@ -218,7 +297,7 @@ function LaporanPage() {
           onChange={hapusError('jumlahHasil')}
         />
         <Field
-          label="Upah per Kg (Rp)"
+          label="Upah/kg (Rp)"
           name="upah"
           type="number"
           integer

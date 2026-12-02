@@ -61,6 +61,7 @@ export type LokasiTanaman = {
   lokasiId: string;
   nama: string;
   luas: number;
+  jumlahPohon: number;
 };
 
 type CollectionKey = 'panen' | 'pascapanen' | 'laporan';
@@ -140,16 +141,36 @@ export async function fetchLokasiKebun(): Promise<LokasiKebun[]> {
 
 // Mengambil daftar tanaman berdasarkan lokasi yang dipilih
 export async function fetchTanamanByLokasi(lokasiId: string): Promise<LokasiTanaman[]> {
-  const { data, error } = await supabase.from('lokasi_tanaman').select('id, lokasi_id, nama, luas').eq('lokasi_id', lokasiId).order('nama', { ascending: true });
+  const { data, error } = await supabase.from('lokasi_tanaman').select('id, lokasi_id, nama, luas, jumlah_pohon').eq('lokasi_id', lokasiId).order('nama', { ascending: true });
 
   if (error) throw error;
 
-  return (data ?? []).map((row) => ({
+  return (data ?? []).map(keLokasiTanaman);
+}
+
+// Mengambil seluruh tanaman di semua lokasi (dipakai untuk menghitung total pohon per kebun)
+export async function fetchSemuaTanaman(): Promise<LokasiTanaman[]> {
+  const { data, error } = await supabase.from('lokasi_tanaman').select('id, lokasi_id, nama, luas, jumlah_pohon');
+
+  if (error) throw error;
+
+  return (data ?? []).map(keLokasiTanaman);
+}
+
+function keLokasiTanaman(row: any): LokasiTanaman {
+  return {
     id: row.id,
     lokasiId: row.lokasi_id,
     nama: row.nama,
     luas: Number(row.luas),
-  }));
+    jumlahPohon: Number(row.jumlah_pohon ?? 0),
+  };
+}
+
+/** Menyamakan nama tanaman untuk dibandingkan, mis. "kopi" = "Kopi", "coklat" = "Kakao" */
+export function samakanNamaTanaman(nama: string) {
+  const n = nama.trim().toLowerCase();
+  return n === 'coklat' || n === 'cokelat' ? 'kakao' : n;
 }
 
 // Mencari ID komoditas berdasarkan nama

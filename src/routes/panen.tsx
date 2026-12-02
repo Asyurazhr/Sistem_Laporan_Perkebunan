@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { BarChart3, ClipboardList, Leaf, Plus } from 'lucide-react';
 import { Badge, Shell, StatCard } from '@/components/shell';
 import { EditedLink, FILTER_WAKTU_AWAL, Field, FilterBar, KeteranganEdit, Modal, RiwayatDialog, RowActions, Table, rapikanKeterangan, saringWaktu, validasiKeterangan, type FilterWaktu } from '@/components/data-form';
-import { buatRiwayat, fetchLokasiKebun, fetchTanamanByLokasi, useCollection, type LokasiKebun, type LokasiTanaman, type Panen } from '@/lib/store';
+import { buatRiwayat, fetchLokasiKebun, fetchSemuaTanaman, fetchTanamanByLokasi, samakanNamaTanaman, useCollection, type LokasiKebun, type LokasiTanaman, type Panen } from '@/lib/store';
 
 export const Route = createFileRoute('/panen')({
   head: () => ({
@@ -17,7 +17,6 @@ export const Route = createFileRoute('/panen')({
   component: PanenPage,
 });
 
-const STATUS = ['Baru', 'Diproses', 'Selesai'];
 const SATUAN_LUAS = ['ha', 'm²'];
 
 const LABEL: Record<string, string> = {
@@ -28,12 +27,11 @@ const LABEL: Record<string, string> = {
   luasPanen: 'Luas Dipanen',
   satuanLuas: 'Satuan Luas',
   totalHasil: 'Total Hasil (kg)',
-  status: 'Status',
 };
 
 type ErrorPanen = Partial<Record<'lokasiId' | 'jenis' | 'jumlahPohon' | 'luasPanen' | 'totalHasil' | 'keterangan', string>>;
 
-function validasiPanen(lokasiId: string, jenis: string, jumlahPohon: string, luasPanen: string, totalHasil: string): ErrorPanen {
+function validasiPanen(lokasiId: string, jenis: string, jumlahPohon: string, luasPanen: string, totalHasil: string, maksPohon: number | null): ErrorPanen {
   const err: ErrorPanen = {};
 
   if (!lokasiId) err.lokasiId = 'Lokasi kebun wajib dipilih.';
@@ -44,6 +42,8 @@ function validasiPanen(lokasiId: string, jenis: string, jumlahPohon: string, lua
   else if (!Number.isFinite(pohon)) err.jumlahPohon = 'Jumlah pohon harus berupa angka.';
   else if (!Number.isInteger(pohon)) err.jumlahPohon = 'Jumlah pohon harus bilangan bulat.';
   else if (pohon < 1) err.jumlahPohon = 'Jumlah pohon minimal 1.';
+  // Pohon yang dipanen tidak boleh melebihi jumlah pohon yang tercatat di lokasi kebun
+  else if (maksPohon != null && pohon > maksPohon) err.jumlahPohon = `Maksimal ${maksPohon} pohon (total pohon di kebun ini).`;
 
   const luas = Number(luasPanen);
   if (luasPanen.trim() === '') err.luasPanen = 'Luas panen wajib diisi.';
@@ -74,6 +74,8 @@ function PanenPage() {
   const [jenis, setJenis] = useState('');
   const [memuatLokasi, setMemuatLokasi] = useState(true);
   const [memuatTanaman, setMemuatTanaman] = useState(false);
+  // Semua tanaman di semua lokasi, untuk menampilkan "150 / 500" di tabel
+  const [semuaTanaman, setSemuaTanaman] = useState<LokasiTanaman[]>([]);
 
   // Mengambil lokasi kebun yang sudah terdaftar di Supabase
   useEffect(() => {
@@ -96,6 +98,10 @@ function PanenPage() {
     };
 
     ambilLokasi();
+
+    fetchSemuaTanaman()
+      .then((data) => aktif && setSemuaTanaman(data))
+      .catch((error) => console.error('Gagal mengambil data tanaman:', error));
 
     return () => {
       aktif = false;
@@ -172,6 +178,16 @@ function PanenPage() {
     setOpen(true);
   };
 
+  // Total pohon suatu komoditas di suatu lokasi kebun (null kalau tidak tercatat)
+  const totalPohonKebun = (idLokasi: string | null | undefined, namaJenis: string) => {
+    if (!idLokasi) return null;
+    const t = semuaTanaman.find((x) => x.lokasiId === idLokasi && samakanNamaTanaman(x.nama) === samakanNamaTanaman(namaJenis));
+    return t ? t.jumlahPohon : null;
+  };
+
+  // Batas jumlah pohon untuk tanaman yang sedang dipilih di form
+  const maksPohonForm = tanamanList.find((t) => samakanNamaTanaman(t.nama) === samakanNamaTanaman(jenis))?.jumlahPohon ?? null;
+
   const hapusError = (field: keyof ErrorPanen) => () => setErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
 
   const rows = saringWaktu(filter === 'Semua' ? items : items.filter((i) => i.jenis === filter), waktu);
@@ -188,7 +204,7 @@ function PanenPage() {
     const jenisTerpilih = String(f.get('jenis') ?? '');
     const luasPanenInput = String(f.get('luasPanen') ?? '');
 
-    const err = validasiPanen(lokasiTerpilih, jenisTerpilih, String(f.get('jumlahPohon') ?? ''), luasPanenInput, String(f.get('totalHasil') ?? ''));
+    const err = validasiPanen(lokasiTerpilih, jenisTerpilih, String(f.get('jumlahPohon') ?? ''), luasPanenInput, String(f.get('totalHasil') ?? ''), maksPohonForm);
 
     if (editing) {
       const errKet = validasiKeterangan(String(f.get('keterangan') ?? ''));
@@ -209,7 +225,8 @@ function PanenPage() {
       luasPanen: Number(luasPanenInput),
       satuanLuas: String(f.get('satuanLuas') ?? 'ha'),
       totalHasil: Number(f.get('totalHasil')),
-      status: String(f.get('status')),
+      // Status tidak dipakai lagi di tampilan; nilai lama dipertahankan agar database tetap valid
+      status: editing?.status ?? 'Baru',
     };
 
     let success = false;
@@ -264,32 +281,35 @@ function PanenPage() {
 
       <FilterBar pilihan={[...new Set(items.map((i) => i.jenis))].sort()} kategori={filter} onKategori={setFilter} waktu={waktu} onWaktu={setWaktu} />
 
-      <Table head={['Jenis Tanaman', 'Lokasi Kebun', 'Tanggal Panen', 'Jumlah Pohon', 'Luas Dipanen', 'Total Hasil', 'Status', 'Aksi', 'Keterangan']}>
-        {rows.map((r) => (
-          <tr key={r.id} className="border-b border-border last:border-0">
-            <td className="px-5 py-3.5 font-medium text-foreground">{r.jenis}</td>
-            <td className="px-5 py-3.5 text-muted-foreground">{r.lokasi || '—'}</td>
-            <td className="px-5 py-3.5 text-muted-foreground">{r.tanggal}</td>
-            <td className="px-5 py-3.5 text-muted-foreground">{r.jumlahPohon}</td>
-            <td className="px-5 py-3.5 text-muted-foreground">{r.luasPanen != null ? `${r.luasPanen} ${r.satuanLuas || ''}`.trim() : '—'}</td>
-            <td className="px-5 py-3.5">
-              <Badge>{r.totalHasil} kg</Badge>
-            </td>
-            <td className="px-5 py-3.5">
-              <Badge tone="blue">{r.status}</Badge>
-            </td>
-            <td className="px-5 py-3.5">
-              <RowActions onEdit={() => bukaEdit(r)} onDelete={() => remove(r.id)} />
-            </td>
-            <td className="px-5 py-3.5">
-              <EditedLink riwayat={r.riwayat} onClick={() => setRiwayat(r)} />
-            </td>
-          </tr>
-        ))}
+      <Table head={['Jenis Tanaman', 'Lokasi Kebun', 'Tanggal Panen', 'Jumlah Pohon', 'Hasil (kg)', 'Aksi', 'Keterangan']}>
+        {rows.map((r) => {
+          const totalPohon = totalPohonKebun(r.lokasiId, r.jenis);
+          return (
+            <tr key={r.id} className="border-b border-border last:border-0">
+              <td className="px-5 py-3.5 font-medium text-foreground">{r.jenis}</td>
+              <td className="px-5 py-3.5 text-muted-foreground">{r.lokasi || '—'}</td>
+              <td className="px-5 py-3.5 text-muted-foreground">{r.tanggal}</td>
+              <td className="px-5 py-3.5 text-muted-foreground">
+                {/* Pohon dipanen / total pohon komoditas ini di kebun tersebut */}
+                <span className="font-semibold text-foreground">{r.jumlahPohon}</span>
+                {totalPohon != null && <span> / {totalPohon}</span>}
+              </td>
+              <td className="px-5 py-3.5">
+                <Badge>{r.totalHasil} kg</Badge>
+              </td>
+              <td className="px-5 py-3.5">
+                <RowActions onEdit={() => bukaEdit(r)} onDelete={() => remove(r.id)} />
+              </td>
+              <td className="px-5 py-3.5">
+                <EditedLink riwayat={r.riwayat} onClick={() => setRiwayat(r)} />
+              </td>
+            </tr>
+          );
+        })}
 
         {rows.length === 0 && (
           <tr>
-            <td colSpan={9} className="px-5 py-10 text-center text-sm text-muted-foreground">
+            <td colSpan={7} className="px-5 py-10 text-center text-sm text-muted-foreground">
               {items.length === 0 ? 'Belum ada data panen.' : 'Tidak ada data panen yang sesuai filter.'}
             </td>
           </tr>
@@ -352,15 +372,23 @@ function PanenPage() {
 
         <Field label="Tanggal Panen" name="tanggal" type="date" defaultValue={editing?.tanggal} />
 
-        <Field label="Jumlah Pohon" name="jumlahPohon" type="number" integer required={false} placeholder="Minimal 1" defaultValue={editing?.jumlahPohon ?? ''} error={errors.jumlahPohon} onChange={hapusError('jumlahPohon')} />
+        <Field
+          label={maksPohonForm != null ? `Jumlah Pohon (maks. ${maksPohonForm})` : 'Jumlah Pohon'}
+          name="jumlahPohon"
+          type="number"
+          integer
+          required={false}
+          placeholder={maksPohonForm != null ? `1 – ${maksPohonForm}` : 'Minimal 1'}
+          defaultValue={editing?.jumlahPohon ?? ''}
+          error={errors.jumlahPohon}
+          onChange={hapusError('jumlahPohon')}
+        />
 
         <Field label="Luas Dipanen" name="luasPanen" type="number" required={false} placeholder="Contoh: 2" defaultValue={editing?.luasPanen ?? ''} error={errors.luasPanen} onChange={hapusError('luasPanen')} />
 
         <Field label="Satuan Luas" name="satuanLuas" options={SATUAN_LUAS} defaultValue={editing?.satuanLuas ?? 'ha'} />
 
-        <Field label="Total Hasil (kg)" name="totalHasil" type="number" required={false} placeholder="Contoh: 12,5" defaultValue={editing?.totalHasil ?? ''} error={errors.totalHasil} onChange={hapusError('totalHasil')} />
-
-        <Field label="Status" name="status" options={STATUS} defaultValue={editing?.status} full />
+        <Field label="Total Hasil (kg)" name="totalHasil" type="number" required={false} placeholder="Contoh: 12,5" defaultValue={editing?.totalHasil ?? ''} error={errors.totalHasil} onChange={hapusError('totalHasil')} full />
 
         {editing && <KeteranganEdit validasiBrowser={false} error={errors.keterangan} onChange={hapusError('keterangan')} />}
       </Modal>
